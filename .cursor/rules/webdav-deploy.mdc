@@ -1,0 +1,15 @@
+---
+description: Docman-Quellen nur per WebDAV nach eXist übertragen, ohne Shell auf dem Server
+alwaysApply: true
+---
+
+# Deploy per WebDAV
+
+Quellen von `docman-server/` nach eXist nur per WebDAV legen. Kein SSH, kein Shell-Login auf dem Server, kein eXide für den Transfer.
+
+- Ziel: `/exist-backend/webdav/db/apps/docman/`
+- Konto und Host aus `DOCMAN_USER` und `DOCMAN_HOST`. Passwort aus dem Schlüsselbund: `security find-internet-password -s "$DOCMAN_HOST" -a "$DOCMAN_USER" -w`
+- Transfer ausführen mit `deploy-webdav.sh` im Docman-Root. Das Skript legt per PUT ab: `module_*`, `restxq-*`, `*.xsd` und `initialize.xqy`.
+- Nicht hochladen: `data/`, `intelligence/`, `dist/`, `webapp/`, `__contents__.xml`
+
+Danach `initialize.xqy` über denselben Zugang ausführen (`GET …/exist-backend/rest/db/apps/docman/initialize.xqy`), nicht einzelne `sm:chmod`- oder RESTXQ-Register-Queries.

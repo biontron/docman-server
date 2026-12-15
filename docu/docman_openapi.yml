@@ -1,0 +1,1503 @@
+openapi: '3.0.3'
+info:
+  title: Docman RESTful API
+  version: '1.0'
+servers:
+  - url: https://docman.io/api
+    description: Standard URL
+  - url: /api
+    description: bintellix URL
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: >
+        Opaque API token from /access/login (revoked on logout). No cookie.
+        Send as Authorization Bearer and as header X-Docman-Token.
+        NGINX must not forward Bearer as Authorization to eXist (Jetty only accepts Basic);
+        it copies the token to X-Docman-Bearer. The SPA shell is not behind auth_request.
+  schemas:
+    LoginResponse:
+      type: object
+      properties:
+        version:
+          type: string
+        Status:
+          type: string
+          example: SUCCESS
+        Username:
+          type: string
+        Token:
+          type: string
+          description: Opaque API token (plaintext once); send as Authorization Bearer
+      example: |
+        <Login version="1.0">
+          <Status>SUCCESS</Status>
+          <Username>admin</Username>
+          <Token>uuid-uuid</Token>
+        </Login>
+
+    TenantsResponse:
+      type: object
+      properties:
+        Tenants:
+          type: object
+          properties:
+            version:
+              type: string
+            Tenant:
+              type: array
+              items:
+                type: object
+                properties:
+                  version:
+                    type: string
+                  id:
+                    type: string
+                  priority:
+                    type: string
+                  Name:
+                    type: string
+      example: |
+        <Tenants version="1.0">
+            <Tenant version="1.0" id="test" priority="5">
+                <Name>MyCompany</Name>
+            </Tenant>
+        </Tenants>
+    TransferResponse:
+      type: object
+      properties:
+        version:
+          type: string
+          example: "1.0"
+        tenantId:
+          type: string
+          example: "bintellix"
+        Files:
+          type: array
+          items:
+            $ref: '#/components/schemas/File'
+      example: |
+        <Transfer version="1.0" tenantId="test">
+          <Files>
+            <File name="2021-01-31_ShopXY_Rechnung_123456.pdf" size="114595" created="2024-09-02T20:06:24.573+02:00"/>
+          </Files>
+        </Transfer>
+
+    File:
+      type: object
+      properties:
+        name:
+          type: string
+          example: "2021-01-31_Amazon_Lama_Rechnung_DE-028-2034509-1350706.pdf"
+        size:
+          type: integer
+          example: 114595
+        created:
+          type: string
+          format: date-time
+        example: "2024-09-02T20:06:24.573+02:00"        
+security:
+  - basicAuth: []
+  - bearerAuth: []
+paths:
+  /access/login:
+    get:
+      summary: Login with Basic; returns opaque API token
+      tags:
+       - Access
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Token issued
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: Invalid or missing Basic credentials
+    post:
+      summary: Login with Basic; returns opaque API token
+      tags:
+       - Access
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Token issued
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: Invalid or missing Basic credentials
+  /access/auth:
+    get:
+      summary: Auth check for reverse-proxy auth_request (Basic or Bearer)
+      tags:
+       - Access
+      security:
+        - basicAuth: []
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Credentials valid
+        '401':
+          description: Unauthorized
+  /access/logout:
+    post:
+      summary: Revoke the Bearer API token
+      tags:
+       - Access
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Token destroyed
+        '401':
+          description: Missing or unknown Bearer token
+           
+  /tenants:
+    get:
+      summary: Get a list of tenants
+      tags: 
+       - Tenant
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/TenantsResponse'
+    post:
+      summary: Create a tenant (DBA only)
+      tags:
+       - Tenant
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Tenant created
+        '403':
+          description: DBA required
+  /tenants/{tenant}:
+    get:
+      summary: Get information about a specific tenant
+      tags: 
+       - Tenant
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  tenantId:
+                    type: string
+                  name:
+                    type: string
+                  contact:
+                    type: string
+    delete:
+      summary: Delete a tenant (DBA only)
+      tags:
+       - Tenant
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Tenant deleted
+        '403':
+          description: DBA required
+
+
+  /tenants/{tenant}/years:
+    get:
+      summary: List of years
+      tags: 
+       - Year
+      operationId: listYears
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+
+  /tenants/{tenant}/years/{year}:
+    get:
+      summary: Get details of year
+      tags: 
+       - Year
+      operationId: getYear
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+    post:
+      summary: Create a new year from a source year
+      description: |
+        Creates the target year collection, mirrors child folders from the source year,
+        copies accounts.dm.xml / year.dm.xml / bank-account_*.dm.xml, clears prior-year
+        bank movements, and sets saldoInitAmount from the source year closing balance.
+        Source year need not be consecutive (e.g. create 2026 from 2023 via from=2023).
+      tags:
+       - Year
+      operationId: createYear
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          description: Target year to create
+          schema:
+            type: integer
+        - name: from
+          in: query
+          required: false
+          description: Source year (default year-1). May be any existing year, not only the previous calendar year.
+          schema:
+            type: integer
+      responses:
+        '201':
+          description: Year created
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: object
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Tenant or source year missing
+        '409':
+          description: Target year already exists
+
+  /tenants/{tenant}/years/{year}/accounts:
+    get:
+      summary: Get list of accounts
+      tags: 
+       - Account
+      operationId: listAccounts
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+  /tenants/{tenant}/years/{year}/accounts/{account}:
+    get:
+      summary: Get account details
+      tags: 
+       - Account
+      operationId: getAccount
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: account
+          in: path
+          required: true
+          schema:
+            type: string            
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+    put:
+      summary: Store an account
+      tags: 
+       - Account
+      operationId: putAccount
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: account
+          in: path
+          required: true
+          schema:
+            type: string 
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+    delete:
+      summary: Delete an account
+      tags: 
+       - Account
+      operationId: deleteAccount
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: account
+          in: path
+          required: true
+          schema:
+            type: string 
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string                                        
+
+
+  /tenants/{tenant}/years/{year}/banks:
+    get:
+      summary: Get list of banks for a specific year
+      tags: 
+       - Bank
+      operationId: listBankAccounts
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    bankId:
+                      type: string
+                    name:
+                      type: string
+  /tenants/{tenant}/years/{year}/banks/{bankId}:
+    get:
+      summary: Get bank information by ID for a specific year
+      tags: 
+       - Bank
+      operationId: listBankDetail
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: bankId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+                  name:
+                    type: string
+                  address:
+                    type: string
+  /tenants/{tenant}/years/{year}/banks/{bankId}/detail:
+    get:
+      summary: Get detailed information for a specific bank in a specific year
+      tags: 
+       - Bank
+      operationId: listBankAccountDetail
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: bankId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+                  name:
+                    type: string
+                  address:
+                    type: string
+                  details:
+                    type: object
+                    properties:
+                      establishedDate:
+                        type: string
+                        format: date
+                      branches:
+                        type: integer
+    put:
+      summary: Update detailed information for a specific bank in a specific year
+      tags: 
+       - Bank
+      operationId: putBankAccountDetail
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: bankId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                address:
+                  type: string
+                details:
+                  type: object
+                  properties:
+                    establishedDate:
+                      type: string
+                      format: date
+                    branches:
+                      type: integer
+      responses:
+        '200':
+          description: Successful update
+  /tenants/{tenant}/years/{year}/banks/{bankId}/accountings:
+    get:
+      summary: Get accounting information for a specific bank in a specific year
+      tags: 
+       - Bank
+      operationId: listAccountings
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: bankId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  accountingId:
+                    type: string
+                  balance:
+                    type: number
+    put:
+      summary: Update accounting information for a specific bank in a specific year
+      tags: 
+       - Bank
+      operationId: putAccountings
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: bankId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: object
+              properties:
+                balance:
+                  type: number
+      responses:
+        '200':
+          description: Successful update
+  /tenants/{tenant}/years/{year}/banks/{bankId}/accountings/{accountingId}/suggestions:
+    get:
+      summary: Vorschläge für eine Kontobewegung
+      description: >
+        Offene Vorgänge zu einer Zahlung. auto=true ist eine sichere Gruppe aus einer Bewegung
+        und ein bis drei Vorgängen, Cent-genau, im Datumsfenster und mit Beleg- oder Vorgangsnummer
+        im Zahlungstext. Alles andere bleibt Vorschlag und nennt den Grund an Betrag, Datum oder Text.
+        Regeln in docu/bank-zuordnung.md.
+      tags:
+       - Bank
+      operationId: paymentSuggestions
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: bankId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: accountingId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: days-before
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 14
+        - name: days-after
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 21
+        - name: tolerance
+          in: query
+          required: false
+          description: Betrag gilt als erreicht, wenn die Differenz höchstens diesen Euro-Betrag ausmacht. Komma oder Punkt.
+          schema:
+            type: number
+            default: 0.01
+      responses:
+        '200':
+          description: Suggestions
+          content:
+            application/xml:
+              schema:
+                type: object
+            application/json:
+              schema:
+                type: object
+    post:
+      summary: Sichere Zuordnung einer Kontobewegung schreiben
+      description: Schreibt nur Gruppen mit auto=true, und nur wenn sie beim Schreiben noch eindeutig und offen sind.
+      tags:
+       - Bank
+      operationId: applyPaymentSuggestions
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: bankId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: accountingId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: days-before
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 14
+        - name: days-after
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 21
+        - name: tolerance
+          in: query
+          required: false
+          schema:
+            type: number
+            default: 0.01
+      responses:
+        '200':
+          description: Suggestions plus Applied
+          content:
+            application/xml:
+              schema:
+                type: object
+            application/json:
+              schema:
+                type: object
+  /tenants/{tenant}/years/{year}/binders/{binder}/documents/{documentId}/payment-suggestions:
+    get:
+      summary: Vorschläge für einen Vorgang
+      description: >
+        Offene Zahlungen zu einem Vorgang, dieselbe Bewertung wie bei den Vorschlägen einer Kontobewegung.
+        Regeln in docu/bank-zuordnung.md.
+      tags:
+       - Binder
+      operationId: processPaymentSuggestions
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: binder
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: days-before
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 14
+        - name: days-after
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 21
+        - name: tolerance
+          in: query
+          required: false
+          schema:
+            type: number
+            default: 0.01
+      responses:
+        '200':
+          description: Suggestions
+          content:
+            application/xml:
+              schema:
+                type: object
+            application/json:
+              schema:
+                type: object
+  /tenants/{tenant}/years/{year}/banks/{bankId}/balancelist:
+    get:
+      summary: Get a list of balances for a bank account
+      tags: 
+       - Bank
+      operationId: getBalances
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: bankId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  accountingId:
+                    type: string
+                  balance:
+                    type: number
+  /tenants/{tenant}/years/{year}/messages/{messageId}/receive:
+    get:
+      summary: Receive a message (from HBCI/FinTS module)
+      tags: 
+       - Bank
+       - Message
+      operationId: getMessage
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: messageId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+                  name:
+                    type: string
+                  address:
+                    type: string
+  /tenants/{tenant}/years/{year}/messages/{messageId}/send:
+    put:
+      summary: Send a message (to HBCI/FinTS module)
+      tags: 
+       - Bank
+       - Message
+      operationId: putMessage
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: messageId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+                  name:
+                    type: string
+                  address:
+                    type: string
+  /tenants/{tenant}/years/{year}/messages/{messageId}/get-messages-from-hbci.json:
+    get:
+      summary: Get read message from the inbox (/receive)
+      tags: 
+       - Bank
+       - Message
+      operationId: getMessageFromHbci
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: messageId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+                  name:
+                    type: string
+                  address:
+                    type: string
+  /tenants/{tenant}/years/{year}/binders/{binder}/documents/{documentId}/sepa-transfer:
+    post:
+      summary: Execute draft SepaTransferTask after save (FinTS + Eigen-PDF voucher)
+      tags:
+       - Bank
+       - Process
+      operationId: executeSepaTransfer
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: binder
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Transfer result and voucher reference
+          content:
+            application/xml:
+              schema:
+                type: object
+  /tenants/{tenant}/years/{year}/messages/{messageId}/send-message-to-hbci.json:
+    put:
+      summary: Send a message to the outbox (/send)
+      tags: 
+       - Bank
+       - Message
+      operationId: putMessageFromHbci
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: messageId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+                  name:
+                    type: string
+                  address:
+                    type: string
+
+  /tenants/{tenant}/years/{year}/binders:
+    get:
+      summary: Get list of binders
+      tags: 
+       - Binder
+      operationId: listBinders
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+
+  /tenants/{tenant}/years/{year}/binders/{binder}/documents:
+    get:
+      summary: Get list of documents
+      tags: 
+       - Document
+      operationId: listDocuments
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: binder
+          in: path
+          required: true
+          schema:
+            type: string            
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+  /tenants/{tenant}/years/{year}/binders/{binder}/documents/{document}:
+    get:
+      summary: Get a document
+      tags: 
+       - Document
+      operationId: getDocument
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: binder
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: document
+          in: path
+          required: true
+          schema:
+            type: string            
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+    post:
+      summary: Post a document
+      tags: 
+       - Document
+      operationId: postDocument
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: binder
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: document
+          in: path
+          required: true
+          schema:
+            type: string            
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+    put:
+      summary: Put a document
+      tags: 
+       - Document
+      operationId: putDocument
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: binder
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: document
+          in: path
+          required: true
+          schema:
+            type: string            
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+    delete:
+      summary: Delete a document
+      tags: 
+       - Document
+      operationId: deleteDocument
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: binder
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: document
+          in: path
+          required: true
+          schema:
+            type: string            
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+
+  /tenants/{tenant}/years/{year}/categories:
+    get:
+      summary: Get list of categories
+      tags: 
+       - Category
+      operationId: listCategories
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+    put:
+      summary: Store a list of categories
+      tags: 
+       - Category
+      operationId: putCategories
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+
+  /tenants/{tenant}/years/{year}/transfer:
+    get:
+      summary: Get list of files
+      tags: 
+       - Transfer
+      operationId: listTransfer
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+    post:
+      summary: Upload a foler (a list of files)
+      tags: 
+       - Transfer
+      operationId: uploadFolder
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string            
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string                    
+  /tenants/{tenant}/years/{year}/transfer/uploadSingleFile:
+    put:
+      deprecated: true
+      summary: Upload a single file
+      tags: 
+       - Transfer
+      operationId: uploadSingleFile
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+  /tenants/{tenant}/years/{year}/transfer/uploadFoler:
+    put:
+      deprecated: true
+      summary: Upload a foler (a list of files)
+      tags: 
+       - Transfer
+      operationId: uploadFolder
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+  /tenants/{tenant}/years/{year}/transfer/{filename}:
+    get:
+      summary: Upload a foler (a list of files)
+      tags: 
+       - Transfer
+      operationId: uploadFolder
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string            
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string
+    delete:
+      summary: Delete a file
+      tags: 
+       - Transfer
+      operationId: delete
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string            
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/xml:
+              schema:
+                type: object
+                properties:
+                  bankId:
+                    type: string                    
