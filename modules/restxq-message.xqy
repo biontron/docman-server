@@ -206,8 +206,11 @@ function dmmessage:putMessage($user as xs:string*, $tenant as xs:string, $messag
 				text { $text }
 			}
 			let $add := update insert $node into $doc/Messages
+			(: Eine TAN aus einem früheren Dialog darf die neue Challenge nicht beantworten. :)
+			let $send-name := concat('hbci_', $message-id, '_send.dm.xml')
+			let $clear := xmldb:store($main:home-data, $send-name, <null_resource/>)
 			return
-				"Message accepted"
+				if (string($clear) = '') then "Message accepted" else "Message accepted"
 };
 
 

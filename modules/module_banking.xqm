@@ -39,10 +39,14 @@ declare namespace docman = "http://docman.bintellix.com";
 declare variable $banking:match-days-before as xs:integer := 14;
 declare variable $banking:match-days-after as xs:integer := 21;
 
-(: Passwort steht in DOCMAN_HBCI_PASSWORD, nicht im Quelltext. :)
+(: Passwort aus der Umgebung, sonst aus der Dienstkonto-Datei. Leer heißt: kein Authorization-Kopf. :)
 declare function banking:hbci-basic-auth() as xs:string {
-	let $pass := normalize-space(string(environment-variable('DOCMAN_HBCI_PASSWORD')))
-	return "Basic " || util:base64-encode('bix-accounting' || ':' || $pass)
+	let $path := '/db/apps/docman/token-store/hbci-service.xml'
+	let $env := normalize-space(string(environment-variable('DOCMAN_HBCI_PASSWORD')))
+	let $stored := if ($env != '' or not(doc-available($path))) then ''
+		else normalize-space(string((doc($path)/hbci-service/password)[1]))
+	let $pass := if ($env != '') then $env else $stored
+	return if ($pass = '') then '' else "Basic " || util:base64-encode('bix-accounting' || ':' || $pass)
 };
 
 (: declare decimal-format local:EU decimal-separator = "," grouping-separator = "."; :)
@@ -80,20 +84,16 @@ declare function banking:passport-path($bank as element(BankAccount)?, $account-
 			$default
 };
 
-(: Java new URL() braucht ein Schema. Relative /api/...-Pfade und leere URLs werden absolut. :)
+(: Java läuft im eXist-Prozess. Öffentliche https://…/api/…-Adressen verlassen den Container
+   und kommen als Meldung nicht an. Deshalb immer die lokale RESTXQ-Adresse. :)
 declare function banking:message-endpoint($stored as xs:string?, $tenant as xs:string, $bank-account as xs:string, $kind as xs:string) as xs:string {
-	let $origin := replace(main:request-origin(), '/+$', '')
-	let $fallback := $origin || '/api/text/tenants/' || $tenant || '/messages/' || $bank-account || '/' || $kind
 	let $raw := normalize-space(string($stored))
-	return
-		if ($raw = '') then
-			$fallback
-		else if (matches($raw, '^https?://', 'i')) then
-			$raw
-		else if (starts-with($raw, '/')) then
-			if ($origin = '') then $raw else $origin || $raw
+	let $suffix :=
+		if (contains($raw, '/text/tenants/')) then
+			substring($raw, string-length(substring-before($raw, '/text/tenants/')) + 1)
 		else
-			$fallback
+			'/text/tenants/' || $tenant || '/messages/' || $bank-account || '/' || $kind
+	return 'http://127.0.0.1:8080/exist/restxq/docman' || $suffix
 };
 
 (: Leeres Passport/@url einmal nachziehen. Ein gesetzter Pfad bleibt, die Datei wird nicht ersetzt. :)
@@ -1976,6 +1976,78 @@ declare function local:fints-statement-result(
 		</error>
 };
 
+declare function local:xml-escape($value as xs:string?) as xs:string {
+	let $amp := codepoints-to-string(38)
+	let $lt := codepoints-to-string(60)
+	let $gt := codepoints-to-string(62)
+	return replace(
+		replace(replace(string($value), $amp, concat($amp, "amp;")), $lt, concat($amp, "lt;")),
+		$gt,
+		concat($amp, "gt;")
+	)
+};
+
+declare function local:hbci-update-job($account-key as xs:string, $action as xs:string) as xs:string {
+	let $fn := function-lookup(xs:QName("hbci4java:updateJob"), 2)
+	return
+		if (exists($fn)) then string($fn($account-key, $action)) else ""
+};
+
+declare function local:hbci-begin-spec(
+	$account-key as xs:string,
+	$port as xs:integer,
+	$blz as xs:long,
+	$bic as xs:string,
+	$iban as xs:string,
+	$ktnr as xs:string,
+	$bank-user-id as xs:string,
+	$customer-id as xs:string,
+	$secret as xs:string,
+	$auth-type as xs:integer,
+	$pin as xs:string,
+	$message-in-url as xs:string,
+	$message-out-url as xs:string,
+	$auth-header as xs:string,
+	$passport as xs:string,
+	$mode as xs:string,
+	$start as xs:date,
+	$end as xs:date
+) as xs:string {
+	string-join((
+		'<update>',
+		'<account-key>', local:xml-escape($account-key), '</account-key>',
+		'<country>DE</country>',
+		'<port>', string($port), '</port>',
+		'<blz>', string($blz), '</blz>',
+		'<bic>', local:xml-escape($bic), '</bic>',
+		'<iban>', local:xml-escape($iban), '</iban>',
+		'<account>', local:xml-escape($ktnr), '</account>',
+		'<user>', local:xml-escape($bank-user-id), '</user>',
+		'<customer>', local:xml-escape($customer-id), '</customer>',
+		'<secret>', local:xml-escape($secret), '</secret>',
+		'<auth-type>', string($auth-type), '</auth-type>',
+		'<pin>', local:xml-escape($pin), '</pin>',
+		'<message-in>', local:xml-escape($message-in-url), '</message-in>',
+		'<message-out>', local:xml-escape($message-out-url), '</message-out>',
+		'<auth-header>', local:xml-escape($auth-header), '</auth-header>',
+		'<passport>', local:xml-escape($passport), '</passport>',
+		'<mode>', local:xml-escape($mode), '</mode>',
+		'<start>', string($start), '</start>',
+		'<end>', string($end), '</end>',
+		'</update>'
+	), '')
+};
+
+(: Kein statischer hbci4java:beginUpdate-Aufruf: der würde module_banking beim Laden verwerfen (HTTP 405). :)
+declare function local:hbci-begin-update($spec as xs:string) as xs:string {
+	let $fn := function-lookup(xs:QName("hbci4java:beginUpdate"), 1)
+	return
+		if (exists($fn)) then
+			string($fn($spec))
+		else
+			"MISSING"
+};
+
 declare function local:fints-job-status(
 	$account-key as xs:string,
 	$bank as element()?,
@@ -1987,22 +2059,19 @@ declare function local:fints-job-status(
 	$passport as xs:string,
 	$ktnr as xs:string
 ) {
-	let $job := function-lookup(xs:QName('hbci4java:updateJob'), 2)
+	let $state := local:hbci-update-job($account-key, 'state')
 	return
-		if (empty($job)) then
-			<error code="docman:HbciMissing">hbci4java:updateJob is not available</error>
+		if ($state = '') then
+			<error code="updateJob">hbci4java:updateJob fehlt. Bitte hbci4java 0.6.18 einspielen und eXist neu starten.</error>
+		else if ($state = ('running', 'absent')) then
+			<update-job state="{$state}" account-key="{$account-key}"/>
 		else
-			let $state := string($job($account-key, 'state'))
-			return
-				if ($state = ('running', 'absent')) then
-					<update-job state="{$state}" account-key="{$account-key}"/>
-				else
-					let $text := string($job($account-key, 'result'))
-					let $claim := if ($state = 'done') then string($job($account-key, 'claim')) else 'false'
-					return local:fints-statement-result(
-						$bank, $text, '', '', $start, $end,
-						$doImport and $claim = 'true',
-						$usedIDs, $mode-eff, $passport, banking:hbci-module-version(), $ktnr, $account-key)
+			let $text := local:hbci-update-job($account-key, 'result')
+			let $claim := if ($state = 'done') then local:hbci-update-job($account-key, 'claim') else 'false'
+			return local:fints-statement-result(
+				$bank, $text, '', '', $start, $end,
+				$doImport and $claim = 'true',
+				$usedIDs, $mode-eff, $passport, banking:hbci-module-version(), $ktnr, $account-key)
 };
 
 declare function banking:updateViaFinTS ($home-data, $tenant as xs:string, $bank-account as xs:string, $year as xs:integer, $from as xs:date?, $till as xs:date?, $doImport as xs:boolean?) {
@@ -2072,17 +2141,15 @@ declare function banking:updateViaFinTS ($home-data, $tenant as xs:string, $bank
 			let $end-date := xs:date($end)
 			return
 				if ($phase-eff = 'start') then
-					let $begin := function-lookup(xs:QName('hbci4java:beginUpdate'), 19)
+					let $spec := local:hbci-begin-spec($account-key, $port, $blz, $bic, $iban, $ktnr, $bank-user-id, $customer-id, $secret, $auth-type, $pin, $message-in-url, $message-out-url, $authHeader, $passport, $mode-eff, $start-date, $end-date)
+					let $ack := local:hbci-begin-update($spec)
 					return
-						if (empty($begin)) then
-							banking:updateViaFinTS($home-data, $tenant, $bank-account, $year, $from, $till, $doImport, $mode, 'all')
+						if (contains($ack, '<started')) then
+							<started account-key="{$account-key}" already="{if (contains($ack, 'already="true"')) then 'true' else 'false'}"/>
+						else if ($ack = 'MISSING') then
+							<error code="beginUpdate">hbci4java:beginUpdate fehlt. Bitte hbci4java 0.6.18 einspielen und eXist neu starten. Der Abruf wird nicht in dieser Anfrage ausgeführt.</error>
 						else
-							let $ack := string($begin($account-key, 'DE', $port, $blz, $bic, $iban, $ktnr, $bank-user-id, $customer-id, $secret, $auth-type, $pin, $message-in-url, $message-out-url, $authHeader, $passport, $mode-eff, $start-date, $end-date))
-							return
-								if (contains($ack, '<started')) then
-									<started account-key="{$account-key}" already="{if (contains($ack, 'already="true"')) then 'true' else 'false'}"/>
-								else
-									<error code="beginUpdate">{$ack}</error>
+							<error code="beginUpdate">{$ack}</error>
 				else if ($phase-eff = 'status') then
 					local:fints-job-status($account-key, $bank, $start-date, $end-date, boolean($doImport), $usedIDs, $mode-eff, $passport, $ktnr)
 				else
@@ -2228,11 +2295,17 @@ declare function local:rewrite-paypal-saldo($accountings as element(Accountings)
 		</Accountings>
 };
 
+(: Leer oder 0: Konto ohne SKR-Buchungskonto, z. B. ein privates Konto. :)
+declare function local:ledger-optional($ledger as xs:string) as xs:boolean {
+	let $text := normalize-space($ledger)
+	return $text = '' or ($text castable as xs:integer and xs:integer($text) le 0)
+};
+
 declare function local:check-ledger($home-data as xs:string, $tenant as xs:string, $year as xs:integer, $kto as xs:string, $ledger as xs:string) {
 	let $path := account:year-path($home-data, $tenant, $year)
 	let $rows := if (doc-available($path)) then doc($path)/Accounts/Account else ()
 	return
-		if (empty($rows)) then ()
+		if (empty($rows) or local:ledger-optional($ledger)) then ()
 		else if (not($ledger castable as xs:integer)) then
 			error(xs:QName('docman:LedgerMissing'), 'Buchungskonto fehlt.')
 		else
@@ -2251,7 +2324,7 @@ declare function local:attach-ledger($home-data as xs:string, $tenant as xs:stri
 	let $root := if (doc-available($path)) then doc($path)/Accounts else ()
 	let $rows := $root/Account
 	return
-		if (empty($rows)) then ()
+		if (empty($rows) or local:ledger-optional($ledger)) then ()
 		else if (exists($rows[@banksRef = $kto or lower-case(@id) = lower-case($kto)])) then ()
 		else
 			update insert
